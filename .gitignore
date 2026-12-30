@@ -10,6 +10,7 @@ Thumbs.db
 
 # Exclude design/plan markdown files
 *.md
+!README.md
 
 # Exclude home dotfiles & environment directories
 .*
