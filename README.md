@@ -65,3 +65,16 @@ cargo run -p zestenv-cli -- vendor
 pnpm install
 pnpm --filter @zestenv/desktop build
 ```
+
+---
+
+## Code Signing (GitHub Actions Releases)
+
+To remove Windows SmartScreen and macOS Gatekeeper warnings on public releases, add the following **Repository Secrets** in **Settings → Secrets and variables → Actions**:
+
+- **Windows (Authenticode `.pfx`)**:
+  - `WINDOWS_CERTIFICATE`: Base64-encoded `.pfx` code signing certificate
+  - `WINDOWS_CERTIFICATE_PASSWORD`: Password for the `.pfx` file
+- **macOS (Developer ID + Notarization)**:
+  - `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`
+
