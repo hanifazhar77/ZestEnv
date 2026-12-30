@@ -1,0 +1,15 @@
+{
+  "name": "zestenv-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:desktop": "pnpm --filter @zestenv/desktop dev",
+    "build:desktop": "pnpm --filter @zestenv/desktop build",
+    "build:bridge": "pnpm --filter @zestenv/bruno-bridge build"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

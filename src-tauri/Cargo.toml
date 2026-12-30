@@ -1,0 +1,21 @@
+[package]
+name = "zestenv-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+zestenv-core = { path = "../crates/zestenv-core" }
+zestenv-vendors = { path = "../crates/zestenv-vendors" }
+zestenv-services = { path = "../crates/zestenv-services" }
+zestenv-docker = { path = "../crates/zestenv-docker" }
+zestenv-api = { path = "../crates/zestenv-api" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true

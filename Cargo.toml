@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zestenv-core",
+    "crates/zestenv-vendors",
+    "crates/zestenv-services",
+    "crates/zestenv-docker",
+    "crates/zestenv-api",
+    "crates/zestenv-cli",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["ZestEnv Contributors"]
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+async-trait = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", features = ["serde"] }
+semver = "1"
+dirs = "5"
+walkdir = "2"
+sha2 = "0.10"
+hex = "0.4"
+rcgen = "0.13"
+bollard = "0.18"
+portable-pty = "0.8"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4", features = ["derive"] }

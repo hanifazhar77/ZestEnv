@@ -1,0 +1,14 @@
+{
+  "name": "@zestenv/bruno-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.mjs",
+  "scripts": {
+    "build": "echo 'Bruno bridge ready'"
+  },
+  "dependencies": {
+    "@usebruno/converters": "^0.26.0",
+    "chai": "^4.4.1"
+  }
+}

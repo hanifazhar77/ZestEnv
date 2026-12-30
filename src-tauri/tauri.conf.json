@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ZestEnv",
+  "version": "0.1.0",
+  "identifier": "dev.zestenv.app",
+  "build": {
+    "beforeDevCommand": "pnpm --filter @zestenv/desktop dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm --filter @zestenv/desktop build",
+    "frontendDist": "../apps/desktop/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ZestEnv — Local Dev Environment, Docker & API Studio",
+        "width": 1400,
+        "height": 880,
+        "minWidth": 1024,
+        "minHeight": 680
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}

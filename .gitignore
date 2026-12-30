@@ -1,0 +1,16 @@
+# Build artifacts & dependencies
+/target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.DS_Store
+Thumbs.db
+
+# Exclude design/plan markdown files
+*.md
+
+# Exclude home dotfiles & environment directories
+.*
+!.gitignore
