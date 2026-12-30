@@ -7,9 +7,7 @@ license.workspace = true
 [dependencies]
 zestenv-core = { path = "../zestenv-core" }
 zestenv-vendors = { path = "../zestenv-vendors" }
-zestenv-services = { path = "../zestenv-services" }
 zestenv-docker = { path = "../zestenv-docker" }
-zestenv-api = { path = "../zestenv-api" }
 anyhow.workspace = true
 clap.workspace = true
 tokio.workspace = true

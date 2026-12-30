@@ -23,7 +23,6 @@ struct EndOfLifeCycle {
 
 #[derive(Deserialize)]
 struct GhRelease {
-    tag_name: String,
     assets: Vec<GhAsset>,
 }
 
