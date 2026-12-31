@@ -8,15 +8,18 @@ import {
   FileText,
   FolderGit2,
   Globe,
+  GripVertical,
   Layers,
   Loader2,
   Play,
+  Plus,
   RefreshCw,
   Search,
   Send,
   Server,
   Square,
   Terminal,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -265,6 +268,96 @@ export default function App() {
     }
   };
 
+  const [serviceStack, setServiceStack] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('zestenv_service_stack');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return ['nginx', 'mariadb', 'redis'];
+  });
+  const [draggedService, setDraggedService] = useState<string | null>(null);
+  const [vhosts, setVhosts] = useState<{ project_name: string; domain: string; root_path: string; ssl_enabled: boolean }[]>([]);
+
+  const updateStack = (next: string[]) => {
+    setServiceStack(next);
+    try {
+      localStorage.setItem('zestenv_service_stack', JSON.stringify(next));
+    } catch {}
+  };
+
+  const addToStack = (vendor: string) => {
+    if (!serviceStack.includes(vendor)) {
+      updateStack([...serviceStack, vendor]);
+    }
+  };
+
+  const removeFromStack = (vendor: string) => {
+    updateStack(serviceStack.filter((v) => v !== vendor));
+  };
+
+  const handleDropOnStack = (targetVendor?: string) => {
+    if (!draggedService) return;
+    const without = serviceStack.filter((v) => v !== draggedService);
+    if (targetVendor && without.includes(targetVendor)) {
+      const idx = without.indexOf(targetVendor);
+      without.splice(idx, 0, draggedService);
+      updateStack(without);
+    } else {
+      updateStack([...without, draggedService]);
+    }
+    setDraggedService(null);
+  };
+
+  const appendLog = (source: string, level: 'info' | 'warn' | 'error', message: string) => {
+    const time = new Date().toTimeString().slice(0, 8);
+    setRunningLogs((prev) => [...prev.slice(-99), { id: Date.now() + Math.random(), time, source, level, message }]);
+  };
+
+  const toggleService = async (vendor: string, currentlyRunning: boolean) => {
+    try {
+      await tauriInvoke(currentlyRunning ? 'stop_service' : 'start_service', {
+        vendor,
+        args: [],
+      });
+      appendLog(vendor, 'info', currentlyRunning ? `Stopped ${vendor}` : `Started ${vendor}`);
+      await refreshServices();
+    } catch (e) {
+      const msg = `Service ${vendor}: ${e}`;
+      setStatusMessage(msg);
+      appendLog(vendor, 'error', String(e));
+    }
+  };
+
+  const playStackServices = async () => {
+    if (serviceStack.length === 0) return;
+    const results = await Promise.allSettled(
+      serviceStack.map((vendor) => tauriInvoke('start_service', { vendor, args: [] })),
+    );
+    const errors: string[] = [];
+    results.forEach((res, idx) => {
+      const v = serviceStack[idx];
+      if (res.status === 'fulfilled') {
+        appendLog(v, 'info', `Started ${v} (Stack)`);
+      } else {
+        errors.push(`${v}: ${res.reason}`);
+        appendLog(v, 'error', String(res.reason));
+      }
+    });
+    if (errors.length > 0) {
+      setStatusMessage(errors[0]);
+    }
+    await refreshServices();
+  };
+
+  const stopStackServices = async () => {
+    if (serviceStack.length === 0) return;
+    await Promise.allSettled(
+      serviceStack.map((vendor) => tauriInvoke('stop_service', { vendor })),
+    );
+    serviceStack.forEach((v) => appendLog(v, 'info', `Stopped ${v} (Stack)`));
+    await refreshServices();
+  };
+
   const handleFetchVersions = async (vendorId: string, forceRefresh = false) => {
     setSelectedVendor(vendorId);
     if (!forceRefresh && vendorVersionsMap[vendorId]) {
@@ -430,6 +523,70 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Quick Play Services */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold">Quick Play Services</div>
+                    <div className="text-xs text-zinc-400">
+                      Start or stop individual services or launch your modular stack ({serviceStack.join(', ') || 'empty'})
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={playStackServices}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Play Stack ({serviceStack.length})
+                    </button>
+                    <button
+                      onClick={stopStackServices}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                    >
+                      <Square className="h-3.5 w-3.5" /> Stop Stack
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                  {services.map((svc) => (
+                    <div
+                      key={svc.vendor}
+                      className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-medium capitalize">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              svc.running ? 'bg-emerald-400' : 'bg-zinc-600'
+                            }`}
+                          />
+                          <span className="truncate">{svc.vendor}</span>
+                        </div>
+                        <div className="truncate text-[10px] text-zinc-500">
+                          {svc.port ? `:${svc.port}` : '-'}{' '}
+                          {svc.version ? `• v${svc.version}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleService(svc.vendor, svc.running)}
+                        title={svc.running ? `Stop ${svc.vendor}` : `Start ${svc.vendor}`}
+                        className={`ml-2 rounded-md p-1.5 transition ${
+                          svc.running
+                            ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                            : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                        }`}
+                      >
+                        {svc.running ? (
+                          <Square className="h-3.5 w-3.5" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* Live Telemetry Graphs */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <SparklineChart
@@ -515,52 +672,212 @@ export default function App() {
           )}
 
           {activeTab === 'services' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h1 className="text-xl font-semibold">Services & Virtual Hosts</h1>
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-semibold">Services & Virtual Hosts</h1>
+                  <p className="text-xs text-zinc-400">
+                    Drag services into the Modular Play Stack to launch them simultaneously
+                  </p>
+                </div>
                 <button
-                  onClick={() => tauriInvoke('sync_vhosts')}
+                  onClick={async () => {
+                    try {
+                      const list = await tauriInvoke<
+                        { project_name: string; domain: string; root_path: string; ssl_enabled: boolean }[]
+                      >('sync_vhosts');
+                      setVhosts(list);
+                      setStatusMessage(`Synced ${list.length} *.test virtual hosts`);
+                    } catch (e) {
+                      setStatusMessage(`VHost sync failed: ${e}`);
+                    }
+                  }}
                   className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-amber-400"
                 >
                   Sync *.test VHosts
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                {services.map((svc) => (
-                  <div
-                    key={svc.vendor}
-                    className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
-                  >
-                    <div>
-                      <div className="font-medium capitalize">{svc.vendor}</div>
-                      <div className="text-xs text-zinc-400">
-                        {svc.version ? `v${svc.version}` : 'Not configured'} • Port{' '}
-                        {svc.port ?? '-'}
-                      </div>
+
+              {/* Modular Drag & Drop Simultaneous Play Stack */}
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleDropOnStack();
+                }}
+                className="rounded-xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
+                      <Layers className="h-4 w-4" /> Modular Play Stack (Drag & Drop)
                     </div>
+                    <div className="text-xs text-zinc-400">
+                      Drag any service card below and drop here to include it in simultaneous Play All
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <button
-                      onClick={async () => {
-                        try {
-                          await tauriInvoke(svc.running ? 'stop_service' : 'start_service', {
-                            vendor: svc.vendor,
-                            args: [],
-                          });
-                          await refreshServices();
-                        } catch (e) {
-                          setStatusMessage(`Service ${svc.vendor}: ${e}`);
-                        }
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                        svc.running
-                          ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-                          : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                      }`}
+                      onClick={playStackServices}
+                      disabled={serviceStack.length === 0}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
                     >
-                      {svc.running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      {svc.running ? 'Stop' : 'Start'}
+                      <Play className="h-3.5 w-3.5" /> Play All Stack ({serviceStack.length})
+                    </button>
+                    <button
+                      onClick={stopStackServices}
+                      disabled={serviceStack.length === 0}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+                    >
+                      <Square className="h-3.5 w-3.5" /> Stop All Stack
                     </button>
                   </div>
-                ))}
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {serviceStack.length === 0 ? (
+                    <div className="text-xs text-zinc-500">
+                      Drop services here or click + on any service card below...
+                    </div>
+                  ) : (
+                    serviceStack.map((vendor) => {
+                      const svc = services.find((s) => s.vendor === vendor);
+                      return (
+                        <div
+                          key={vendor}
+                          draggable
+                          onDragStart={() => setDraggedService(vendor)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleDropOnStack(vendor);
+                          }}
+                          className="inline-flex cursor-grab items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium active:cursor-grabbing"
+                        >
+                          <GripVertical className="h-3.5 w-3.5 text-zinc-500" />
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              svc?.running ? 'bg-emerald-400' : 'bg-zinc-600'
+                            }`}
+                          />
+                          <span className="capitalize">{vendor}</span>
+                          {svc?.port && <span className="text-zinc-500">:{svc.port}</span>}
+                          <button
+                            onClick={() => removeFromStack(vendor)}
+                            className="ml-1 text-zinc-500 hover:text-rose-400"
+                            title="Remove from stack"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Categorized Service Sections */}
+              {[
+                { title: 'Web Servers', ids: ['nginx', 'apache', 'caddy'] },
+                { title: 'Databases & Caches', ids: ['mysql', 'mariadb', 'postgresql', 'redis'] },
+                { title: 'Mail & Object Storage', ids: ['mailpit', 'minio'] },
+              ].map((section) => {
+                const sectionServices = services.filter((s) => section.ids.includes(s.vendor));
+                return (
+                  <div key={section.title} className="space-y-2.5">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      {section.title}
+                    </h2>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                      {sectionServices.map((svc) => {
+                        const inStack = serviceStack.includes(svc.vendor);
+                        return (
+                          <div
+                            key={svc.vendor}
+                            draggable
+                            onDragStart={() => setDraggedService(svc.vendor)}
+                            className="flex cursor-grab items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 transition hover:border-zinc-700 active:cursor-grabbing"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <GripVertical className="h-4 w-4 text-zinc-600" />
+                              <div>
+                                <div className="flex items-center gap-2 font-medium capitalize">
+                                  <span>{svc.vendor}</span>
+                                  <span
+                                    className={`h-2 w-2 rounded-full ${
+                                      svc.running ? 'bg-emerald-400' : 'bg-zinc-600'
+                                    }`}
+                                  />
+                                </div>
+                                <div className="text-xs text-zinc-400">
+                                  {svc.version ? `v${svc.version}` : 'Not configured'} • Port{' '}
+                                  {svc.port ?? '-'}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {!inStack && (
+                                <button
+                                  onClick={() => addToStack(svc.vendor)}
+                                  title="Add to Modular Play Stack"
+                                  className="rounded-lg border border-zinc-700 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-amber-300"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                onClick={() => toggleService(svc.vendor, svc.running)}
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                                  svc.running
+                                    ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                                    : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                                }`}
+                              >
+                                {svc.running ? (
+                                  <Square className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                                {svc.running ? 'Stop' : 'Start'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Auto Virtual Hosts Section */}
+              <div className="space-y-2.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Auto Virtual Hosts (*.test)
+                </h2>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50">
+                  {vhosts.length === 0 ? (
+                    <div className="p-4 text-xs text-zinc-500">
+                      Click "Sync *.test VHosts" to scan projects inside www/.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-zinc-800">
+                      {vhosts.map((vh) => (
+                        <div key={vh.domain} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                          <div>
+                            <span className="font-mono font-semibold text-amber-300">{vh.domain}</span>
+                            <span className="ml-3 font-mono text-zinc-400">{vh.root_path}</span>
+                          </div>
+                          {vh.ssl_enabled && (
+                            <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              HTTPS SSL
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -569,9 +886,9 @@ export default function App() {
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-xl font-semibold">Vendor Manager (Oldest → Latest)</h1>
+                  <h1 className="text-xl font-semibold">Vendor Manager (Latest → Oldest)</h1>
                   <p className="text-xs text-zinc-400">
-                    Fetch official versions via API and cache locally in usr/vendor-cache.json
+                    Fetch real-time versions via API (descending) and cache locally in usr/vendor-cache.json
                   </p>
                 </div>
                 <button
@@ -649,7 +966,7 @@ export default function App() {
                   <div className="text-sm font-medium">
                     {loadingVersions
                       ? `Fetching ${selectedVendor} releases from API...`
-                      : `${selectedVendor} Releases (${releases.length} versions, oldest → latest)`}
+                      : `${selectedVendor} Releases (${releases.length} versions, latest → oldest)`}
                   </div>
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />

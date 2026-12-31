@@ -7,8 +7,8 @@ pub mod providers;
 pub use cache::{VendorCache, VendorSyncProgress};
 pub use downloader::{download_and_install, resolve_terminal_install_command};
 pub use model::{
-    compare_versions, sort_versions_oldest_to_latest, ArchiveType, DownloadProgress,
-    VendorCategory, VendorMetadata, VendorRelease,
+    compare_versions, sort_versions_latest_to_oldest, sort_versions_oldest_to_latest,
+    ArchiveType, DownloadProgress, VendorCategory, VendorMetadata, VendorRelease,
 };
 pub use provider::{VendorProvider, VendorRegistry};
 
@@ -18,7 +18,7 @@ mod tests {
     use zestenv_core::{ArchKind, LaragonLayout, OsKind, TargetPlatform, VendorId};
 
     #[test]
-    fn test_sort_versions_oldest_to_latest() {
+    fn test_sort_versions_latest_to_oldest() {
         let mut releases = vec![
             VendorRelease {
                 version: "22.11.0".into(),
@@ -52,9 +52,9 @@ mod tests {
             },
         ];
 
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         let ordered: Vec<&str> = releases.iter().map(|r| r.version.as_str()).collect();
-        assert_eq!(ordered, vec!["0.10.48", "18.20.4", "22.11.0"]);
+        assert_eq!(ordered, vec!["22.11.0", "18.20.4", "0.10.48"]);
     }
 
     #[test]

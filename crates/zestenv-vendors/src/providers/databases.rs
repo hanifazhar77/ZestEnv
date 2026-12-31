@@ -1,27 +1,11 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
+use crate::providers::fetch_github_tags;
 use anyhow::Result;
 use async_trait::async_trait;
-use serde::Deserialize;
 use zestenv_core::{OsKind, TargetPlatform, VendorId};
-
-#[derive(Deserialize)]
-struct EolCycle {
-    latest: Option<String>,
-    #[serde(rename = "releaseDate")]
-    release_date: Option<String>,
-    #[serde(default)]
-    eol: serde_json::Value,
-    #[serde(default)]
-    lts: serde_json::Value,
-}
-
-async fn fetch_eol_cycles(client: &reqwest::Client, product: &str) -> Result<Vec<EolCycle>> {
-    let url = format!("https://endoflife.date/api/{}.json", product);
-    Ok(client.get(url).send().await?.error_for_status()?.json().await?)
-}
 
 pub struct MysqlProvider;
 
@@ -42,11 +26,14 @@ impl VendorProvider for MysqlProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles = fetch_eol_cycles(client, "mysql").await?;
-        let mut releases: Vec<VendorRelease> = cycles
+        let tags = fetch_github_tags(client, "mysql/mysql-server").await?;
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter_map(|tag| {
+                let ver = tag.strip_prefix("mysql-")?.to_string();
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return None;
+                }
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         Some(format!(
@@ -65,9 +52,9 @@ impl VendorProvider for MysqlProvider {
                 };
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
-                    lts: matches!(&c.lts, serde_json::Value::Bool(true)),
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
+                    release_date: None,
+                    lts: false,
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
@@ -75,23 +62,13 @@ impl VendorProvider for MysqlProvider {
                 })
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
 
 pub struct MariadbProvider;
-
-#[derive(Deserialize)]
-struct MariaDbSeriesResp {
-    major_releases: Vec<MariaDbSeries>,
-}
-
-#[derive(Deserialize)]
-struct MariaDbSeries {
-    release_id: String,
-    release_status: Option<String>,
-}
 
 #[async_trait]
 impl VendorProvider for MariadbProvider {
@@ -100,7 +77,7 @@ impl VendorProvider for MariadbProvider {
             id: VendorId::Mariadb,
             display_name: "MariaDB".into(),
             category: VendorCategory::Database,
-            description: "Open source relational database via MariaDB REST API".into(),
+            description: "Open source relational database".into(),
             homepage: "https://mariadb.org".into(),
         }
     }
@@ -110,27 +87,19 @@ impl VendorProvider for MariadbProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let resp: MariaDbSeriesResp = client
-            .get("https://downloads.mariadb.org/rest-api/mariadb/")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        let mut releases: Vec<VendorRelease> = resp
-            .major_releases
+        let tags = fetch_github_tags(client, "MariaDB/server").await?;
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .map(|r| {
-                let is_lts = r
-                    .release_status
-                    .as_deref()
-                    .is_some_and(|s| s.to_lowercase().contains("stable"));
+            .filter_map(|tag| {
+                let ver = tag.strip_prefix("mariadb-")?.to_string();
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return None;
+                }
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         Some(format!(
                             "https://downloads.mariadb.org/rest-api/mariadb/{}/mariadb-{}-winx64.zip",
-                            r.release_id, r.release_id
+                            ver, ver
                         )),
                         ArchiveType::Zip,
                         None,
@@ -138,25 +107,23 @@ impl VendorProvider for MariadbProvider {
                     _ => (
                         None,
                         ArchiveType::TerminalArchive,
-                        Some(format!(
-                            "docker pull mariadb:{} || echo 'Install MariaDB {} via system package/brew'",
-                            r.release_id, r.release_id
-                        )),
+                        Some(format!("docker pull mariadb:{}", ver)),
                     ),
                 };
-                VendorRelease {
-                    version: r.release_id,
+                Some(VendorRelease {
+                    version: ver,
                     release_date: None,
-                    lts: is_lts,
+                    lts: false,
                     eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
                     terminal_command: term,
-                }
+                })
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -180,11 +147,15 @@ impl VendorProvider for PostgresqlProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles = fetch_eol_cycles(client, "postgresql").await?;
-        let mut releases: Vec<VendorRelease> = cycles
+        let tags = fetch_github_tags(client, "postgres/postgres").await?;
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter_map(|tag| {
+                let rest = tag.strip_prefix("REL_")?;
+                let ver = rest.replace('_', ".");
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) || ver.contains("BETA") || ver.contains("RC") {
+                    return None;
+                }
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         Some(format!(
@@ -202,9 +173,9 @@ impl VendorProvider for PostgresqlProvider {
                 };
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
-                    lts: matches!(&c.lts, serde_json::Value::Bool(true)),
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
+                    release_date: None,
+                    lts: false,
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
@@ -212,7 +183,8 @@ impl VendorProvider for PostgresqlProvider {
                 })
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -236,11 +208,11 @@ impl VendorProvider for RedisProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles = fetch_eol_cycles(client, "redis").await?;
-        let mut releases: Vec<VendorRelease> = cycles
+        let tags = fetch_github_tags(client, "redis/redis").await?;
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()) && !t.contains('-'))
+            .map(|ver| {
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         None,
@@ -248,27 +220,25 @@ impl VendorProvider for RedisProvider {
                         Some(format!("docker pull redis:{}", ver)),
                     ),
                     _ => (
-                        Some(format!(
-                            "https://download.redis.io/releases/redis-{}.tar.gz",
-                            ver
-                        )),
+                        Some(format!("https://download.redis.io/releases/redis-{}.tar.gz", ver)),
                         ArchiveType::TarGz,
                         Some(format!("mise install redis@{} || docker pull redis:{}", ver, ver)),
                     ),
                 };
-                Some(VendorRelease {
+                VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
-                    lts: matches!(&c.lts, serde_json::Value::Bool(true)),
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
+                    release_date: None,
+                    lts: false,
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
                     terminal_command: term,
-                })
+                }
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }

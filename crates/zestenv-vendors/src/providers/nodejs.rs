@@ -1,5 +1,5 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
 use anyhow::Result;
@@ -80,7 +80,7 @@ impl VendorProvider for NodejsProvider {
             })
             .collect();
 
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }

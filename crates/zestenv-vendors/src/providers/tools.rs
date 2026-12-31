@@ -1,20 +1,12 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
+use crate::providers::fetch_github_tags;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use zestenv_core::{ArchKind, OsKind, TargetPlatform, VendorId};
-
-#[derive(Deserialize)]
-struct EolCycle {
-    latest: Option<String>,
-    #[serde(rename = "releaseDate")]
-    release_date: Option<String>,
-    #[serde(default)]
-    eol: serde_json::Value,
-}
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -48,18 +40,19 @@ impl VendorProvider for RubyProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles: Vec<EolCycle> = client
-            .get("https://endoflife.date/api/ruby.json")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let tags = fetch_github_tags(client, "ruby/ruby").await?;
 
-        let mut releases: Vec<VendorRelease> = cycles
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter_map(|tag| {
+                let raw = tag.strip_prefix('v')?;
+                let ver = raw.replace('_', ".");
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    || ver.contains("preview")
+                    || ver.contains("rc")
+                {
+                    return None;
+                }
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         Some(format!(
@@ -77,9 +70,9 @@ impl VendorProvider for RubyProvider {
                 };
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
+                    release_date: None,
                     lts: false,
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
@@ -87,7 +80,7 @@ impl VendorProvider for RubyProvider {
                 })
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -137,7 +130,7 @@ impl VendorProvider for RustProvider {
                 terminal_command: Some(format!("rustup toolchain install {}", t.name)),
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -192,7 +185,7 @@ impl VendorProvider for ComposerProvider {
                 terminal_command: None,
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -259,7 +252,7 @@ impl VendorProvider for MailpitProvider {
                 }
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -319,7 +312,7 @@ impl VendorProvider for MinioProvider {
                 }
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }

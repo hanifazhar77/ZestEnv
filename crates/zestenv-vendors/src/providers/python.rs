@@ -1,25 +1,14 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
+use crate::providers::fetch_github_tags;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use zestenv_core::{ArchKind, OsKind, TargetPlatform, VendorId};
 
 pub struct PythonProvider;
-
-#[derive(Deserialize)]
-struct EndOfLifeCycle {
-    #[serde(rename = "latest")]
-    latest: Option<String>,
-    #[serde(rename = "releaseDate")]
-    release_date: Option<String>,
-    #[serde(default)]
-    eol: serde_json::Value,
-    #[serde(default)]
-    lts: serde_json::Value,
-}
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -49,15 +38,8 @@ impl VendorProvider for PythonProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles: Vec<EndOfLifeCycle> = client
-            .get("https://endoflife.date/api/python.json")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let tags = fetch_github_tags(client, "python/cpython").await?;
 
-        // Also fetch latest portable standalone release assets from astral-sh/python-build-standalone
         let latest_assets: Vec<GhAsset> = match client
             .get("https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest")
             .send()
@@ -78,22 +60,23 @@ impl VendorProvider for PythonProvider {
             (OsKind::Linux, ArchKind::Aarch64) => "aarch64-unknown-linux-gnu",
         };
 
-        let mut releases: Vec<VendorRelease> = cycles
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter_map(|tag| {
+                let ver = tag.strip_prefix('v')?.to_string();
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    || ver.contains('a')
+                    || ver.contains('b')
+                    || ver.contains("rc")
+                {
+                    return None;
+                }
                 let prefix = format!("cpython-{}+", ver);
                 let matched_asset = latest_assets.iter().find(|a| {
                     a.name.starts_with(&prefix)
                         && a.name.contains(target_triple)
                         && a.name.contains("install_only.tar.gz")
                 });
-                let is_eol = match &c.eol {
-                    serde_json::Value::Bool(b) => *b,
-                    serde_json::Value::String(_) => false,
-                    _ => false,
-                };
-                let is_lts = matches!(&c.lts, serde_json::Value::Bool(true));
                 let terminal_cmd = if matched_asset.is_none() {
                     Some(format!("mise install python@{} || uv python install {}", ver, ver))
                 } else {
@@ -101,9 +84,9 @@ impl VendorProvider for PythonProvider {
                 };
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
-                    lts: is_lts,
-                    eol: is_eol,
+                    release_date: None,
+                    lts: false,
+                    eol: false,
                     download_url: matched_asset.map(|a| a.browser_download_url.clone()),
                     checksum_sha256: None,
                     archive_type: if matched_asset.is_some() {
@@ -116,7 +99,7 @@ impl VendorProvider for PythonProvider {
             })
             .collect();
 
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }

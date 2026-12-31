@@ -1,22 +1,13 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
+use crate::providers::fetch_github_tags;
 use anyhow::Result;
 use async_trait::async_trait;
-use serde::Deserialize;
 use zestenv_core::{ArchKind, OsKind, TargetPlatform, VendorId};
 
 pub struct PhpProvider;
-
-#[derive(Deserialize)]
-struct PhpCycle {
-    latest: Option<String>,
-    #[serde(rename = "releaseDate")]
-    release_date: Option<String>,
-    #[serde(default)]
-    eol: serde_json::Value,
-}
 
 #[async_trait]
 impl VendorProvider for PhpProvider {
@@ -35,19 +26,19 @@ impl VendorProvider for PhpProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles: Vec<PhpCycle> = client
-            .get("https://endoflife.date/api/php.json")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let tags = fetch_github_tags(client, "php/php-src").await?;
 
-        let mut releases: Vec<VendorRelease> = cycles
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
-                let is_eol = matches!(&c.eol, serde_json::Value::Bool(true));
+            .filter_map(|tag| {
+                let ver = tag.strip_prefix("php-")?.to_string();
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    || ver.contains("RC")
+                    || ver.contains("alpha")
+                    || ver.contains("beta")
+                {
+                    return None;
+                }
                 let (url, archive_type, terminal_cmd) = match (platform.os, platform.arch) {
                     (OsKind::Windows, ArchKind::X86_64) => (
                         Some(format!(
@@ -90,9 +81,9 @@ impl VendorProvider for PhpProvider {
 
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
+                    release_date: None,
                     lts: false,
-                    eol: is_eol,
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type,
@@ -101,7 +92,7 @@ impl VendorProvider for PhpProvider {
             })
             .collect();
 
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }

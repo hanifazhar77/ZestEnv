@@ -57,6 +57,11 @@ pub fn sort_versions_oldest_to_latest(releases: &mut [VendorRelease]) {
     releases.sort_by(|a, b| compare_versions(&a.version, &b.version));
 }
 
+/// Sorts releases from latest to oldest (descending) using semver-aware comparison.
+pub fn sort_versions_latest_to_oldest(releases: &mut [VendorRelease]) {
+    releases.sort_by(|a, b| compare_versions(&b.version, &a.version));
+}
+
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| -> (u64, u64, u64, String) {
         let clean = s.trim_start_matches('v').trim_start_matches("go");

@@ -1,20 +1,12 @@
 use crate::model::{
-    sort_versions_oldest_to_latest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
+    sort_versions_latest_to_oldest, ArchiveType, VendorCategory, VendorMetadata, VendorRelease,
 };
 use crate::provider::VendorProvider;
+use crate::providers::fetch_github_tags;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use zestenv_core::{ArchKind, OsKind, TargetPlatform, VendorId};
-
-#[derive(Deserialize)]
-struct EolCycle {
-    latest: Option<String>,
-    #[serde(rename = "releaseDate")]
-    release_date: Option<String>,
-    #[serde(default)]
-    eol: serde_json::Value,
-}
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -48,18 +40,15 @@ impl VendorProvider for NginxProvider {
         client: &reqwest::Client,
         platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles: Vec<EolCycle> = client
-            .get("https://endoflife.date/api/nginx.json")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let tags = fetch_github_tags(client, "nginx/nginx").await?;
 
-        let mut releases: Vec<VendorRelease> = cycles
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
+            .filter_map(|tag| {
+                let ver = tag.strip_prefix("release-")?.to_string();
+                if !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return None;
+                }
                 let (url, at, term) = match platform.os {
                     OsKind::Windows => (
                         Some(format!("https://nginx.org/download/nginx-{}.zip", ver)),
@@ -74,9 +63,9 @@ impl VendorProvider for NginxProvider {
                 };
                 Some(VendorRelease {
                     version: ver,
-                    release_date: c.release_date,
+                    release_date: None,
                     lts: false,
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
+                    eol: false,
                     download_url: url,
                     checksum_sha256: None,
                     archive_type: at,
@@ -84,7 +73,8 @@ impl VendorProvider for NginxProvider {
                 })
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -108,34 +98,29 @@ impl VendorProvider for ApacheProvider {
         client: &reqwest::Client,
         _platform: TargetPlatform,
     ) -> Result<Vec<VendorRelease>> {
-        let cycles: Vec<EolCycle> = client
-            .get("https://endoflife.date/api/apache.json")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let tags = fetch_github_tags(client, "apache/httpd").await?;
 
-        let mut releases: Vec<VendorRelease> = cycles
+        let mut releases: Vec<VendorRelease> = tags
             .into_iter()
-            .filter_map(|c| {
-                let ver = c.latest?;
-                Some(VendorRelease {
-                    version: ver.clone(),
-                    release_date: c.release_date,
-                    lts: false,
-                    eol: matches!(&c.eol, serde_json::Value::Bool(true)),
-                    download_url: Some(format!(
-                        "https://archive.apache.org/dist/httpd/httpd-{}.tar.gz",
-                        ver
-                    )),
-                    checksum_sha256: None,
-                    archive_type: ArchiveType::TarGz,
-                    terminal_command: Some(format!("docker pull httpd:{}", ver)),
-                })
+            .filter(|t| {
+                t.starts_with("2.") && !t.contains('-') && t.split('.').count() >= 3
+            })
+            .map(|ver| VendorRelease {
+                version: ver.clone(),
+                release_date: None,
+                lts: false,
+                eol: false,
+                download_url: Some(format!(
+                    "https://archive.apache.org/dist/httpd/httpd-{}.tar.gz",
+                    ver
+                )),
+                checksum_sha256: None,
+                archive_type: ArchiveType::TarGz,
+                terminal_command: Some(format!("docker pull httpd:{}", ver)),
             })
             .collect();
-        sort_versions_oldest_to_latest(&mut releases);
+
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
@@ -204,7 +189,7 @@ impl VendorProvider for CaddyProvider {
             })
             .collect();
 
-        sort_versions_oldest_to_latest(&mut releases);
+        sort_versions_latest_to_oldest(&mut releases);
         Ok(releases)
     }
 }
