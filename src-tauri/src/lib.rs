@@ -14,14 +14,15 @@ use zestenv_services::{
     RemoteServerProfile, ServiceStatus, ServiceSupervisor, TerminalManager, TunnelInfo, VirtualHost,
 };
 use zestenv_vendors::{
-    download_and_install, resolve_terminal_install_command, VendorMetadata, VendorRegistry,
-    VendorRelease,
+    download_and_install, resolve_terminal_install_command, VendorCache, VendorMetadata,
+    VendorRegistry, VendorRelease,
 };
 
 pub struct AppState {
     pub layout: Arc<RwLock<LaragonLayout>>,
     pub config: Arc<RwLock<ZestEnvConfig>>,
     pub vendors: Arc<VendorRegistry>,
+    pub vendor_cache: Arc<RwLock<VendorCache>>,
     pub services: Arc<ServiceSupervisor>,
     pub terminal: Arc<TerminalManager>,
     pub docker: Arc<DockerManager>,
@@ -33,10 +34,12 @@ impl AppState {
         let layout = LaragonLayout::new(LaragonLayout::default_root());
         let _ = layout.init_directories();
         let config = ZestEnvConfig::load_or_create(&layout.config_file()).unwrap_or_default();
+        let vendor_cache = VendorCache::load(&layout.vendor_cache_file());
         Self {
             layout: Arc::new(RwLock::new(layout)),
             config: Arc::new(RwLock::new(config)),
             vendors: Arc::new(VendorRegistry::new()),
+            vendor_cache: Arc::new(RwLock::new(vendor_cache)),
             services: Arc::new(ServiceSupervisor::new()),
             terminal: Arc::new(TerminalManager::new()),
             docker: Arc::new(DockerManager::new()),
@@ -62,15 +65,59 @@ async fn list_vendors(state: State<'_, AppState>) -> Result<Vec<VendorMetadata>,
 }
 
 #[tauri::command]
+async fn get_cached_vendor_versions(
+    state: State<'_, AppState>,
+) -> Result<VendorCache, String> {
+    Ok(state.vendor_cache.read().await.clone())
+}
+
+#[tauri::command]
+async fn load_all_vendor_versions(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    force_refresh: bool,
+) -> Result<HashMap<VendorId, Vec<VendorRelease>>, String> {
+    let cache_path = state.layout.read().await.vendor_cache_file();
+    let mut cache = state.vendor_cache.write().await;
+    state
+        .vendors
+        .fetch_all_versions_with_progress(
+            TargetPlatform::current(),
+            &mut cache,
+            &cache_path,
+            force_refresh,
+            |progress| {
+                let _ = app.emit("vendor://sync-progress", progress);
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn fetch_vendor_versions(
     state: State<'_, AppState>,
     vendor: VendorId,
+    force_refresh: Option<bool>,
 ) -> Result<Vec<VendorRelease>, String> {
-    state
+    let force = force_refresh.unwrap_or(false);
+    if !force {
+        let cache = state.vendor_cache.read().await;
+        if let Some(list) = cache.versions.get(&vendor) {
+            return Ok(list.clone());
+        }
+    }
+    let list = state
         .vendors
         .fetch_versions(vendor, TargetPlatform::current())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let cache_path = state.layout.read().await.vendor_cache_file();
+    let mut cache = state.vendor_cache.write().await;
+    cache.platform = Some(TargetPlatform::current());
+    cache.versions.insert(vendor, list.clone());
+    let _ = cache.save(&cache_path);
+    Ok(list)
 }
 
 #[tauri::command]
@@ -387,6 +434,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_environment_info,
             list_vendors,
+            get_cached_vendor_versions,
+            load_all_vendor_versions,
             fetch_vendor_versions,
             list_installed_vendor_versions,
             install_vendor_release,

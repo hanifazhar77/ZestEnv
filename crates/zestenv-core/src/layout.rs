@@ -67,6 +67,10 @@ impl LaragonLayout {
         self.usr_dir().join("sites.json")
     }
 
+    pub fn vendor_cache_file(&self) -> PathBuf {
+        self.usr_dir().join("vendor-cache.json")
+    }
+
     pub fn www_dir(&self) -> PathBuf {
         self.root.join("www")
     }

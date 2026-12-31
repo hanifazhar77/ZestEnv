@@ -19,6 +19,21 @@ export interface VendorRelease {
   terminal_command: string | null;
 }
 
+export interface VendorCache {
+  updated_at_epoch: number;
+  versions: Record<string, VendorRelease[]>;
+  errors: Record<string, string>;
+}
+
+export interface VendorSyncProgress {
+  completed: number;
+  total: number;
+  vendor: string;
+  version_count: number;
+  from_cache: boolean;
+  error: string | null;
+}
+
 export interface ServiceStatus {
   vendor: string;
   running: boolean;

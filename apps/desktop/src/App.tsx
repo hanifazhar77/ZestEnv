@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import {
   Activity,
   Box,
@@ -8,8 +9,10 @@ import {
   FolderGit2,
   Globe,
   Layers,
+  Loader2,
   Play,
   RefreshCw,
+  Search,
   Send,
   Server,
   Square,
@@ -25,8 +28,10 @@ import {
   RemoteServerProfile,
   ServiceStatus,
   TunnelInfo,
+  VendorCache,
   VendorMetadata,
   VendorRelease,
+  VendorSyncProgress,
   isTauri,
   tauriInvoke,
 } from './lib/tauri';
@@ -164,14 +169,64 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  const [vendorVersionsMap, setVendorVersionsMap] = useState<Record<string, VendorRelease[]>>({});
+  const [syncingAllVendors, setSyncingAllVendors] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<VendorSyncProgress | null>(null);
+  const [versionSearch, setVersionSearch] = useState('');
+
+  const syncAllVendors = async (forceRefresh: boolean) => {
+    if (!isTauri()) return;
+    setSyncingAllVendors(true);
+    try {
+      const map = await tauriInvoke<Record<string, VendorRelease[]>>('load_all_vendor_versions', {
+        forceRefresh,
+      });
+      setVendorVersionsMap(map);
+      if (map[selectedVendor]) {
+        setReleases(map[selectedVendor]);
+      }
+    } catch (e) {
+      setStatusMessage(`Failed to sync vendor versions: ${e}`);
+    } finally {
+      setSyncingAllVendors(false);
+    }
+  };
+
   useEffect(() => {
     if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+
+    listen<VendorSyncProgress>('vendor://sync-progress', (event) => {
+      setSyncProgress(event.payload);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
     tauriInvoke<{ root: string }>('get_environment_info')
       .then((info) => setEnvRoot(info.root))
       .catch(() => {});
-    tauriInvoke<VendorMetadata[]>('list_vendors')
-      .then(setVendors)
+
+    Promise.all([
+      tauriInvoke<VendorMetadata[]>('list_vendors'),
+      tauriInvoke<VendorCache>('get_cached_vendor_versions'),
+    ])
+      .then(([vendorList, cache]) => {
+        setVendors(vendorList);
+        const cachedMap = cache?.versions ?? {};
+        setVendorVersionsMap(cachedMap);
+        if (cachedMap[selectedVendor]) {
+          setReleases(cachedMap[selectedVendor]);
+        }
+        const allCached =
+          vendorList.length > 0 && vendorList.every((v) => Array.isArray(cachedMap[v.id]));
+        if (!allCached) {
+          syncAllVendors(false);
+        }
+      })
       .catch(() => {});
+
     tauriInvoke<RemoteServerProfile[]>('remote_list_servers')
       .then(setServers)
       .catch(() => {});
@@ -180,6 +235,10 @@ export default function App() {
       .catch(() => {});
     refreshServices();
     refreshDocker();
+
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, []);
 
   const refreshServices = async () => {
@@ -206,12 +265,20 @@ export default function App() {
     }
   };
 
-  const handleFetchVersions = async (vendorId: string) => {
+  const handleFetchVersions = async (vendorId: string, forceRefresh = false) => {
     setSelectedVendor(vendorId);
+    if (!forceRefresh && vendorVersionsMap[vendorId]) {
+      setReleases(vendorVersionsMap[vendorId]);
+      return;
+    }
     setLoadingVersions(true);
     try {
-      const list = await tauriInvoke<VendorRelease[]>('fetch_vendor_versions', { vendor: vendorId });
+      const list = await tauriInvoke<VendorRelease[]>('fetch_vendor_versions', {
+        vendor: vendorId,
+        forceRefresh,
+      });
       setReleases(list);
+      setVendorVersionsMap((prev) => ({ ...prev, [vendorId]: list }));
     } catch (e) {
       setStatusMessage(`Failed to fetch ${vendorId} versions: ${e}`);
     } finally {
@@ -495,39 +562,109 @@ export default function App() {
 
           {activeTab === 'vendors' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-xl font-semibold">Vendor Manager (Oldest → Latest)</h1>
                   <p className="text-xs text-zinc-400">
-                    Fetch official versions via API and install portable archives into bin/
+                    Fetch official versions via API and cache locally in usr/vendor-cache.json
                   </p>
                 </div>
+                <button
+                  onClick={() => syncAllVendors(true)}
+                  disabled={syncingAllVendors}
+                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {syncingAllVendors ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  {syncingAllVendors ? 'Loading All Vendors...' : 'Refresh All Cache'}
+                </button>
               </div>
 
+              {syncingAllVendors && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                  <div className="flex items-center justify-between text-xs text-amber-300">
+                    <span className="flex items-center gap-2 font-medium">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {syncProgress
+                        ? `Loading ${syncProgress.vendor} (${syncProgress.completed}/${syncProgress.total})...`
+                        : 'Loading all vendor versions from official APIs...'}
+                    </span>
+                    <span className="font-mono">
+                      {syncProgress
+                        ? `${Math.round((syncProgress.completed / Math.max(syncProgress.total, 1)) * 100)}%`
+                        : '0%'}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className="h-full bg-amber-500 transition-all duration-300"
+                      style={{
+                        width: `${
+                          syncProgress
+                            ? Math.round((syncProgress.completed / Math.max(syncProgress.total, 1)) * 100)
+                            : 10
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
-                {vendors.map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => handleFetchVersions(v.id)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                      selectedVendor === v.id
-                        ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
-                    }`}
-                  >
-                    {v.display_name}
-                  </button>
-                ))}
+                {vendors.map((v) => {
+                  const cachedCount = vendorVersionsMap[v.id]?.length;
+                  return (
+                    <button
+                      key={v.id}
+                      onClick={() => handleFetchVersions(v.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                        selectedVendor === v.id
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <span>{v.display_name}</span>
+                      {cachedCount !== undefined ? (
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                          {cachedCount}
+                        </span>
+                      ) : syncingAllVendors ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/50">
-                <div className="border-b border-zinc-800 px-4 py-3 text-sm font-medium">
-                  {loadingVersions
-                    ? `Fetching ${selectedVendor} releases from API...`
-                    : `${selectedVendor} Releases (${releases.length} versions, oldest → latest)`}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+                  <div className="text-sm font-medium">
+                    {loadingVersions
+                      ? `Fetching ${selectedVendor} releases from API...`
+                      : `${selectedVendor} Releases (${releases.length} versions, oldest → latest)`}
+                  </div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+                    <input
+                      value={versionSearch}
+                      onChange={(e) => setVersionSearch(e.target.value)}
+                      placeholder="Filter version or lts..."
+                      className="rounded-lg border border-zinc-700 bg-zinc-950 py-1.5 pl-8 pr-3 text-xs focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div className="max-h-[460px] divide-y divide-zinc-800/70 overflow-auto">
-                  {releases.map((rel) => (
+                  {releases
+                    .filter((rel) => {
+                      const q = versionSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      if (q === 'lts') return rel.lts;
+                      return rel.version.toLowerCase().includes(q);
+                    })
+                    .map((rel) => (
                     <div
                       key={rel.version}
                       className="flex items-center justify-between px-4 py-2.5 text-sm hover:bg-zinc-800/40"

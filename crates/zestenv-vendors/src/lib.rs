@@ -1,8 +1,10 @@
+pub mod cache;
 pub mod downloader;
 pub mod model;
 pub mod provider;
 pub mod providers;
 
+pub use cache::{VendorCache, VendorSyncProgress};
 pub use downloader::{download_and_install, resolve_terminal_install_command};
 pub use model::{
     compare_versions, sort_versions_oldest_to_latest, ArchiveType, DownloadProgress,
@@ -86,5 +88,30 @@ mod tests {
         .unwrap();
         assert!(cmd.contains("tar -xJ"));
         assert!(cmd.contains("nodejs-22.0.0"));
+    }
+
+    #[test]
+    fn test_vendor_cache_roundtrip() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let cache_path = tmp.path().join("vendor-cache.json");
+        let mut cache = VendorCache::default();
+        cache.versions.insert(
+            VendorId::Nodejs,
+            vec![VendorRelease {
+                version: "22.11.0".into(),
+                release_date: Some("2024-10-29".into()),
+                lts: true,
+                eol: false,
+                download_url: None,
+                checksum_sha256: None,
+                archive_type: ArchiveType::TarXz,
+                terminal_command: None,
+            }],
+        );
+        cache.save(&cache_path).unwrap();
+
+        let loaded = VendorCache::load(&cache_path);
+        assert_eq!(loaded.versions.get(&VendorId::Nodejs).unwrap().len(), 1);
+        assert!(!loaded.is_complete_for_all_vendors());
     }
 }

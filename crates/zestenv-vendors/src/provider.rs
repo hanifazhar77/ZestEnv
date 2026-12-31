@@ -82,6 +82,10 @@ impl VendorRegistry {
         provider.fetch_versions(&self.client, platform).await
     }
 
+    pub fn get_provider(&self, vendor: VendorId) -> Option<Arc<dyn VendorProvider>> {
+        self.providers.get(&vendor).cloned()
+    }
+
     pub fn client(&self) -> &reqwest::Client {
         &self.client
     }
