@@ -50,29 +50,48 @@ jobs:
         run: cargo build --release -p zestenv-cli
 
       - name: Configure Windows Code Signing Certificate
-        if: matrix.platform == 'windows-latest' && env.WINDOWS_CERTIFICATE != ''
+        if: matrix.platform == 'windows-latest'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          $certPath = "$env:RUNNER_TEMP\zestenv-win-cert.pfx"
-          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
-          $cert = Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
-          Write-Host "Imported Windows Code Signing Certificate: $($cert.Thumbprint)"
-          Remove-Item $certPath -Force
+          if (-not [string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE)) {
+            $certPath = "$env:RUNNER_TEMP\zestenv-win-cert.pfx"
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+            $cert = Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePwd
+            Write-Host "Imported Windows Code Signing Certificate: $($cert.Thumbprint)"
+            Remove-Item $certPath -Force
+          } else {
+            Write-Host "No WINDOWS_CERTIFICATE secret set; building unsigned Windows installer."
+          }
+
+      - name: Configure macOS Code Signing (if secrets provided)
+        if: matrix.platform == 'macos-latest'
+        env:
+          _APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERT_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PWD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$_APPLE_CERT" ]; then
+            echo "APPLE_CERTIFICATE=$_APPLE_CERT" >> "$GITHUB_ENV"
+            echo "APPLE_CERTIFICATE_PASSWORD=$_APPLE_CERT_PWD" >> "$GITHUB_ENV"
+            echo "APPLE_SIGNING_IDENTITY=$_APPLE_IDENTITY" >> "$GITHUB_ENV"
+            echo "APPLE_ID=$_APPLE_ID" >> "$GITHUB_ENV"
+            echo "APPLE_PASSWORD=$_APPLE_PWD" >> "$GITHUB_ENV"
+            echo "APPLE_TEAM_ID=$_APPLE_TEAM_ID" >> "$GITHUB_ENV"
+          else
+            echo "No APPLE_CERTIFICATE secret set; building unsigned macOS bundle."
+          fi
 
       - name: Build & Sign Tauri Desktop App
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'ZestEnv ${{ github.ref_name }}'
