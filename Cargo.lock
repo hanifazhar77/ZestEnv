@@ -5525,10 +5525,8 @@ dependencies = [
  "clap",
  "serde_json",
  "tokio",
- "zestenv-api",
  "zestenv-core",
  "zestenv-docker",
- "zestenv-services",
  "zestenv-vendors",
 ]
 
