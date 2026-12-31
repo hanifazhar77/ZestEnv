@@ -150,6 +150,11 @@ async fn install_vendor_release(
     )
     .await
     .map_err(|e| e.to_string())?;
+    {
+        let mut cfg = state.config.write().await;
+        cfg.active_versions.insert(vendor, release.version.clone());
+        let _ = cfg.save(&layout.config_file());
+    }
     Ok(path.to_string_lossy().to_string())
 }
 

@@ -539,12 +539,17 @@ export default function App() {
                       </div>
                     </div>
                     <button
-                      onClick={() =>
-                        tauriInvoke(svc.running ? 'stop_service' : 'start_service', {
-                          vendor: svc.vendor,
-                          args: [],
-                        }).then(refreshServices)
-                      }
+                      onClick={async () => {
+                        try {
+                          await tauriInvoke(svc.running ? 'stop_service' : 'start_service', {
+                            vendor: svc.vendor,
+                            args: [],
+                          });
+                          await refreshServices();
+                        } catch (e) {
+                          setStatusMessage(`Service ${svc.vendor}: ${e}`);
+                        }
+                      }}
                       className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
                         svc.running
                           ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'

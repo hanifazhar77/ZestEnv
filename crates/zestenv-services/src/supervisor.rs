@@ -49,19 +49,52 @@ impl ServiceSupervisor {
         TcpListener::bind(("127.0.0.1", port)).is_ok()
     }
 
+    pub fn binary_names_for(vendor: VendorId) -> Vec<String> {
+        let raw: Vec<&str> = match vendor {
+            VendorId::Mysql => vec!["mysqld", "mysql"],
+            VendorId::Mariadb => vec!["mariadbd", "mysqld", "mariadb"],
+            VendorId::Postgresql => vec!["postgres", "pg_ctl"],
+            VendorId::Redis => vec!["redis-server", "valkey-server"],
+            VendorId::Apache => vec!["httpd", "apache2"],
+            _ => vec![vendor.dir_name()],
+        };
+        raw.into_iter()
+            .map(|name| {
+                if cfg!(windows) {
+                    format!("{}.exe", name)
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect()
+    }
+
     pub fn resolve_binary_path(layout: &LaragonLayout, vendor: VendorId, version: &str) -> Option<PathBuf> {
         let base = layout.vendor_version_dir(vendor, version);
-        let exe_name = if cfg!(windows) {
-            format!("{}.exe", vendor.dir_name())
-        } else {
-            vendor.dir_name().to_string()
-        };
-        let candidates = [
-            base.join("bin").join(&exe_name),
-            base.join("sbin").join(&exe_name),
-            base.join(&exe_name),
-        ];
-        candidates.into_iter().find(|p| p.exists())
+        for exe_name in Self::binary_names_for(vendor) {
+            let candidates = [
+                base.join("bin").join(&exe_name),
+                base.join("sbin").join(&exe_name),
+                base.join(&exe_name),
+            ];
+            if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn find_on_system_path(vendor: VendorId) -> Option<PathBuf> {
+        let path_var = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path_var) {
+            for exe_name in Self::binary_names_for(vendor) {
+                let candidate = dir.join(&exe_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     /// Builds a PATH environment variable prepending all active vendor `bin/` directories.
@@ -92,20 +125,34 @@ impl ServiceSupervisor {
         vendor: VendorId,
         args: Vec<String>,
     ) -> anyhow::Result<ServiceStatus> {
-        let version = config
+        let installed = layout.list_installed_versions(vendor).unwrap_or_default();
+        let active_version = config
             .active_versions
             .get(&vendor)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("No active version configured for {}", vendor))?;
+            .or_else(|| installed.last().cloned());
 
-        let bin = Self::resolve_binary_path(layout, vendor, &version).ok_or_else(|| {
-            anyhow::anyhow!(
-                "Binary not found for {} {} in {}",
-                vendor,
-                version,
-                layout.vendor_version_dir(vendor, &version).display()
-            )
-        })?;
+        let (bin, version_label) = if let Some(ref ver) = active_version {
+            if let Some(p) = Self::resolve_binary_path(layout, vendor, ver) {
+                (p, ver.clone())
+            } else if let Some(sys_p) = Self::find_on_system_path(vendor) {
+                (sys_p, format!("{} (system)", ver))
+            } else {
+                return Err(anyhow::anyhow!(
+                    "Binary {} {} tidak ditemukan di {}. Silakan install ulang di tab Vendors (API).",
+                    vendor,
+                    ver,
+                    layout.vendor_version_dir(vendor, ver).display()
+                ));
+            }
+        } else if let Some(sys_p) = Self::find_on_system_path(vendor) {
+            (sys_p, "system".to_string())
+        } else {
+            return Err(anyhow::anyhow!(
+                "Belum ada versi {} yang terinstall/aktif. Silakan install di tab Vendors (API) terlebih dahulu.",
+                vendor
+            ));
+        };
 
         let mut cmd = Command::new(&bin);
         cmd.args(&args)
@@ -165,7 +212,7 @@ impl ServiceSupervisor {
             running: true,
             pid,
             port: None,
-            version: Some(version),
+            version: Some(version_label),
         })
     }
 
